@@ -9,7 +9,7 @@ import { repoOf } from '../../shared/subject';
 import type { RepoRef } from '../../shared/subject';
 import type { GitService, TreeEntry } from '../git/git';
 import type { AnalysisCache } from '../review/cache';
-import type { ReviewService } from '../review/service';
+import type { LoadedTarget } from '../review/service';
 import type { ImpactInput } from './analysis';
 import { stripExecutableBits } from './checkout';
 import {
@@ -30,9 +30,9 @@ export interface ImpactService {
 }
 
 interface Deps {
-  git: GitService;
-  review: ReviewService;
-  cache: AnalysisCache;
+  git: Pick<GitService, 'treeEntries' | 'sourceFiles' | 'worktree'>;
+  review: { loaded(key: string): Pick<LoadedTarget, 'target' | 'diff'> | undefined };
+  cache: Pick<AnalysisCache, 'getImpact' | 'putImpact'>;
   /** Runs `analyzeImpact`; production passes the worker thread so the main process stays responsive. */
   analyze: (input: ImpactInput) => Promise<ImpactMap>;
   /** Language servers the user set up in Settings, and how to run one over a checkout. */

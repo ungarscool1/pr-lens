@@ -4,3 +4,4 @@ dist
 release
 *.zip
 .DS_Store
+out-headless/

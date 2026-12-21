@@ -114,6 +114,25 @@ GitHub Actions also builds that `.app` on pull requests and `main`, then uploads
 artifact. Signing and notarization are not configured yet, so macOS may require an explicit
 approval before opening the downloaded app.
 
+## Command line
+
+```bash
+pnpm build:headless
+```
+
+This writes `out-headless/pr-lens-review.cjs`, one file that needs only Node.js 22 and `git`. It
+analyzes a commit range of a local repository without the app, a model, a login or the network:
+
+```bash
+node out-headless/pr-lens-review.cjs --repo <dir> --base <sha> --head <sha>
+```
+
+Both SHAs must be full. The last line of stdout is a JSON report (`src/headless/report.ts`) with
+ranked findings: likely secrets on added lines, and changed declarations that have many callers or
+that no test calls directly. These are not Claude's review notes, which only the app produces.
+Languages that need a language server are not mapped; the report then says `partial`. The exit code
+is 0 for a usable report, 1 for a failed analysis and 2 for wrong arguments.
+
 ## Develop
 
 ```bash
