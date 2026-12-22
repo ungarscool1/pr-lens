@@ -54,8 +54,8 @@ const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const NAME = /^[A-Za-z0-9._-]{1,200}$/;
 const TREE_PATH = /^(?!-)(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\r\n]+$/;
 export const MAX_WORKTREES = 10;
-const MAX_SOURCE_FILE_BYTES = 512 * 1024;
-const MAX_SOURCE_BYTES = 12 * 1024 * 1024;
+export const MAX_SOURCE_FILE_BYTES = 512 * 1024;
+export const MAX_SOURCE_BYTES = 12 * 1024 * 1024;
 
 /**
  * Credentials for private repos come from `gh auth git-credential`. git runs a `!` helper
@@ -74,7 +74,7 @@ const exists = (p: string): Promise<boolean> =>
   );
 
 /** `ls-tree -z` output; submodules (commit) and symlinks are not files to read. */
-const parseTree = (output: string): TreeEntry[] =>
+export const parseTree = (output: string): TreeEntry[] =>
   output.split('\0').flatMap((line) => {
     // `<mode> <type> <oid>\t<path>`
     const match = /^100(?:644|755) blob ([0-9a-f]+)\t(.+)$/s.exec(line);

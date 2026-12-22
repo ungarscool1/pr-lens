@@ -155,9 +155,10 @@ const nodeId = (path: string, offset: number): string => `${path}#${offset}`;
  * Builds the graph with the TypeScript language service's call hierarchy, over an in-memory
  * snapshot of the head commit: the same analysis an editor's "Show call hierarchy" runs, so
  * imports through `paths`, re-exports, interface methods and JSX usage resolve without a
- * checkout, type libraries or `node_modules`. What cannot be resolved that way is left out.
+ * checkout, type libraries or `node_modules`. What cannot be resolved that way is left out;
+ * `onFailed` hears of each changed declaration that was lost to an error.
  */
-export function analyzeImpact(input: ImpactInput): ImpactMap {
+export function analyzeImpact(input: ImpactInput, onFailed?: () => void): ImpactMap {
   const files = new Map(
     input.sources
       .filter((source) => isImpactSource(source.path))
@@ -279,6 +280,7 @@ export function analyzeImpact(input: ImpactInput): ImpactMap {
         addEdge(self, addItem(call.to));
     } catch (err) {
       // One declaration the language service cannot handle must not lose the whole map.
+      onFailed?.();
       console.warn('[impact] call hierarchy failed:', err instanceof Error ? err.name : 'unknown');
     }
   }
