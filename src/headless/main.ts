@@ -20,7 +20,8 @@ async function main(): Promise<number> {
   } catch {
     values = null;
   }
-  const maxFindings = Number(values?.['max-findings']);
+  const max = values?.['max-findings'] ?? '';
+  const maxFindings = /^\d{1,2}$/.test(max) ? Number(max) : 0;
   if (!values?.repo || !values.base || !values.head || !(maxFindings >= 1 && maxFindings <= 50)) {
     console.error(USAGE);
     return 2;

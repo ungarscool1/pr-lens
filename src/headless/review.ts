@@ -1,17 +1,18 @@
 import type { Exec } from '../main/exec/exec';
 import { analyzeImpact } from '../main/impact/analysis';
-import { createImpactService } from '../main/impact/service';
+import { changedLines, isGitHubActionsPath, isImpactSource } from '../main/impact/changes';
+import { createImpactService, mergeMaps } from '../main/impact/service';
+import { isTerraformSource } from '../main/impact/terraform';
 import { buildDiffModel } from '../main/diff/parse';
 import type { DiffModel } from '../shared/diff';
 import { AppError } from '../shared/errors';
 import type { ImpactMap } from '../shared/impact';
 import type { Risk } from '../shared/review';
-import { DEFAULT_NOISE_GLOBS } from '../shared/settings';
 import type { Target } from '../shared/subject';
 import { version } from '../../package.json';
 import { deriveFindings } from './findings';
 import { createLocalGit } from './local-git';
-import type { LocalGit } from './local-git';
+import type { LocalGit, RawChange } from './local-git';
 import { REPORT_SCHEMA, RULESET } from './report';
 import type { Report, ReportFinding } from './report';
 
@@ -44,12 +45,28 @@ export async function reviewLocal(exec: Exec, input: ReviewInput): Promise<Repor
     const [base, head] = await Promise.all([git.commit(input.base), git.commit(input.head)]);
     report.base_sha = base;
     report.head_sha = head;
-    const diff = buildDiffModel(await git.diff(base, head), DEFAULT_NOISE_GLOBS);
-    const impact = await impactOf(git, base, head, diff, report);
-    const { findings, omitted } = deriveFindings(diff, impact, input.maxFindings);
+    const { patch, changes } = await git.diff(base, head);
+    // No noise globs: a secret in a generated file or a lockfile is as public as any other.
+    const diff = buildDiffModel(patch, []);
+    const unread = unreadPaths(diff, changes);
+    if (unread.size)
+      leaveOut(report, 'DIFF_INCOMPLETE', `${unread.size} changed files could not be read.`);
+    // Findings that do not need the map must survive source the compiler cannot handle.
+    const impact = await impactOf(git, base, head, diff, report).catch((err: unknown) => {
+      const { message } = AppError.from(err);
+      leaveOut(report, 'IMPACT_FAILED', `The impact map could not be built. ${message}`);
+      return null;
+    });
+    const { findings, omitted, invalid } = deriveFindings(
+      diff,
+      impact ?? mergeMaps([], []),
+      input.maxFindings,
+    );
+    if (invalid)
+      leaveOut(report, 'FINDING_INVALID', `${invalid} findings did not fit the report format.`);
     report.findings = findings;
     report.omitted_findings = omitted;
-    report.files = fileRisks(diff, findings);
+    report.files = fileRisks(diff, findings, unread);
     report.summary = summarize(diff, impact);
   } catch (err) {
     report.status = 'failed';
@@ -57,6 +74,25 @@ export async function reviewLocal(exec: Exec, input: ReviewInput): Promise<Repor
   }
   return report;
 }
+
+/** The report stays usable, but may no longer be called complete. */
+function leaveOut(report: Report, code: string, message: string): void {
+  report.status = 'partial';
+  report.errors.push({ code, message });
+}
+
+/** What git says changed and the parsed diff does not show, whichever way it got lost. */
+function unreadPaths(diff: DiffModel, changes: readonly RawChange[]): Set<string> {
+  const read = new Set(
+    diff.files
+      .filter((f) => !f.binary && (f.hunks.length > 0 || f.status === 'renamed'))
+      .flatMap((f) => [f.path, f.oldPath ?? f.path]),
+  );
+  return new Set(changes.filter((c) => c.hasLines && !read.has(c.path)).map((c) => c.path));
+}
+
+const isBuiltIn = (path: string): boolean =>
+  isImpactSource(path) || isGitHubActionsPath(path) || isTerraformSource(path);
 
 async function impactOf(
   git: LocalGit,
@@ -77,31 +113,51 @@ async function impactOf(
       mode: 'three-dot',
     },
   };
+  // Too large, or holding a NUL byte: the service reads such files as if they were not there.
+  const unmapped = new Set(changedLines(diff, isBuiltIn).keys());
+  let failed = 0;
   const service = createImpactService({
     git: {
       treeEntries: (_repo, sha) => git.tree(sha),
-      sourceFiles: (_repo, _sha, entries) => git.read(entries),
+      sourceFiles: async (_repo, _sha, entries) => {
+        const files = await git.read(entries);
+        for (const f of files) unmapped.delete(f.path);
+        return files;
+      },
       worktree: () => Promise.reject(new AppError('INTERNAL')),
     },
     review: { loaded: () => ({ target, diff }) },
     // The caller keys results by commit; a run is cheap and holds nothing between two of them.
     cache: { getImpact: async () => null, putImpact: async () => undefined },
-    analyze: async (i) => analyzeImpact(i),
+    analyze: async (i) => analyzeImpact(i, () => failed++),
     servers: { paths: () => ({}), run: () => Promise.reject(new AppError('INTERNAL')) },
   });
   const impact = await service.get(target.key);
   for (const l of impact.languages) {
     if (l.status === 'mapped') continue;
-    report.status = 'partial';
-    report.errors.push({
-      code: 'LANGUAGE_NOT_MAPPED',
-      message: `Changes in ${l.label} are not in the impact map.`,
-    });
+    leaveOut(report, 'LANGUAGE_NOT_MAPPED', `Changes in ${l.label} are not in the impact map.`);
   }
+  if (unmapped.size)
+    leaveOut(
+      report,
+      'FILES_NOT_MAPPED',
+      `${unmapped.size} changed files are not in the impact map.`,
+    );
+  const missing = failed + impact.omittedChanged;
+  if (missing)
+    leaveOut(
+      report,
+      'DECLARATIONS_NOT_MAPPED',
+      `${missing} changed declarations are not in the impact map.`,
+    );
   return impact;
 }
 
-function fileRisks(diff: DiffModel, findings: ReportFinding[]): Report['files'] {
+function fileRisks(
+  diff: DiffModel,
+  findings: ReportFinding[],
+  unread: ReadonlySet<string>,
+): Report['files'] {
   return diff.files
     .map((f) => {
       const own = findings.filter((x) => x.path === f.path);
@@ -109,13 +165,14 @@ function fileRisks(diff: DiffModel, findings: ReportFinding[]): Report['files'] 
         (max, x) => (ORDER.indexOf(x.severity) > ORDER.indexOf(max) ? x.severity : max),
         'none',
       );
-      const reason = own[0]?.rule ?? (f.noise === null ? 'no finding' : `not reviewed: ${f.noise}`);
+      const reason = own[0]?.rule ?? (unread.has(f.path) ? 'could not be read' : 'no finding');
       return { path: f.path, risk, reason };
     })
     .sort((a, b) => ORDER.indexOf(b.risk) - ORDER.indexOf(a.risk));
 }
 
-function summarize(diff: DiffModel, impact: ImpactMap): string {
+function summarize(diff: DiffModel, impact: ImpactMap | null): string {
+  if (!impact) return `${diff.files.length} files changed. The impact map could not be built.`;
   const changed = impact.nodes.filter((n) => n.changed).length;
   const mapped = impact.languages.filter((l) => l.status === 'mapped').map((l) => l.label);
   return [

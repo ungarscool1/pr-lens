@@ -130,7 +130,8 @@ node out-headless/pr-lens-review.cjs --repo <dir> --base <sha> --head <sha>
 Both SHAs must be full. The last line of stdout is a JSON report (`src/headless/report.ts`) with
 ranked findings: likely secrets on added lines, and changed declarations that have many callers or
 that no test calls directly. These are not Claude's review notes, which only the app produces.
-Languages that need a language server are not mapped; the report then says `partial`. The exit code
+The status is `partial` when something was left out, such as a language that needs a language server,
+and `errors` says what. `pnpm smoke:headless` runs the built file on a small repository. The exit code
 is 0 for a usable report, 1 for a failed analysis and 2 for wrong arguments.
 
 ## Develop
@@ -152,7 +153,8 @@ chunk planning, note validation and repair, merge and ranking, secret redaction,
 parsing, binary resolution) and the review pipeline against a fake `claude`.
 
 The Unit tests GitHub Actions workflow runs `pnpm test` on Ubuntu with Node.js 22
-and pnpm 10 for pull requests and pushes to `main`. It can also be run manually.
+and pnpm 10 for pull requests and pushes to `main`. It then builds the command line
+version and runs it. It can also be run manually.
 Live tests remain opt-in and are skipped in this workflow.
 
 A live smoke test runs the real pipeline (`gh` + `claude`, no window) and costs real tokens,
