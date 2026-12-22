@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     name: Build Apple Silicon app
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # This workflow deliberately produces an unsigned artifact. Signing and notarization
       # can be added later with an Apple Developer certificate and notary credentials.
